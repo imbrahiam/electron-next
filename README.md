@@ -1,79 +1,108 @@
-# Gym App — Next.js + Electron, offline-first
+# Next.js + Electron reference application
 
-Base para sistema de gimnasios multi-sucursal. Cada máquina corre la app
-completa local (funciona sin internet); los datos viven en SQLite local y
-sincronizan bidireccional con Postgres en la nube.
+A production-oriented desktop application built with Next.js App Router,
+React Server Components, Electron, local SQLite, and optional PowerSync cloud
+synchronization. It is also an integration test for
+`@imbrahiam/next-electron-rsc`.
 
-## Arquitectura
-
-```
-[Cada sucursal]                         [Cloud / local dev]
-Electron + Next 16 (in-process)         Postgres  ← fuente de verdad, backups aquí
-  └─ SQLite local (PowerSync)  ⇄ sync ⇄ PowerSync service (replica Postgres → clientes)
-  └─ UI escribe local SIEMPRE           backend Hono (Better Auth + upload endpoint)
-```
-
-- **Escrituras**: UI → route handler Next (in-process) → SQLite local (instantáneo)
-  → cola PowerSync → `POST /api/upload-data` del backend → Postgres.
-  Sin internet, la cola espera; al reconectar drena sola.
-- **Lecturas remotas**: Postgres → logical replication → PowerSync service → SQLite local.
-- **Auth**: Better Auth (email/password) en el backend. El main process guarda el
-  session token cifrado (`safeStorage`). PowerSync valida JWTs RS256 contra el
-  JWKS del backend (`/api/auth/jwks`). Sin sesión la app funciona local-only.
-- **Schema**: cliente PowerSync = views sobre JSON → cambios de schema local sin
-  migración. Postgres usa Drizzle con convención **additive-only** (columnas
-  nuevas nullable; nunca rename/drop hasta que todos los clientes actualicen).
-
-## Dev quickstart
+For a minimal new project, use the generator in the sibling
+`next-electron-rsc` repository:
 
 ```bash
-# 1. Infra local (Postgres + PowerSync service)
-cd infra && docker compose up -d
+npm create next-electron-rsc@latest my-desktop-app
+```
 
-# 2. Backend (auth + upload) — primera vez: migraciones
-cd backend && bun install && bun run db:migrate && bun run dev   # :3001
+This repository is the larger offline-first example. It demonstrates native
+dependencies, encrypted session storage, a local database, a sync backend,
+cross-platform installers, and release automation.
 
-# 3. App desktop
+## Requirements
+
+- Bun 1.3.14 or newer
+- Node.js 22.12 or newer
+- macOS, Windows, or Linux for the matching installer target
+- Docker only when running the optional local cloud stack
+
+## Start locally
+
+The desktop app works without the backend. In that mode, data stays in the
+local SQLite database and sync resumes after authentication and connectivity
+return.
+
+```bash
 bun install
 bun run dev
 ```
 
-Crear usuario (una vez): `curl -X POST localhost:3001/api/auth/sign-up/email -H 'Content-Type: application/json' -d '{"email":"admin@gym.local","password":"admin1234","name":"Admin"}'`
-
-## Pasar a producción (Neon + PowerSync Cloud)
-
-Ver [SETUP-GUIDE.md](SETUP-GUIDE.md). Resumen: `DATABASE_URL` → Neon,
-PowerSync Cloud con `powersync/sync-rules.yaml`, backend deployado, y la app
-empaquetada con `POWERSYNC_URL`/`BACKEND_URL` públicos.
-
-## Build & release
+To run the complete local stack:
 
 ```bash
-bun run build        # incremental (cache tibio, Turbopack)
-bun run build:clean  # frío/determinista — lo usan los publish
-bun run dist:mac     # dmg  |  dist:win → nsis x64  |  dist:linux → AppImage
+cd infra
+docker compose up -d
+
+cd ../backend
+bun install
+bun run db:migrate
+bun run dev
+
+cd ..
+bun run dev
 ```
 
-- Turbopack en dev y prod (2× más rápido que webpack; validado empaquetado).
-- `electron-builder.yml`: asar con whitelist estricta de node_modules (sin la
-  negación `!node_modules/**` el asar sube ~600MB); nativos en `asarUnpack`.
-- nsis (no msi): genera blockmap → updates diferenciales cuando se re-agregue
-  el auto-updater (código en git history, rama `release/setup-publishing`).
+See [SETUP-GUIDE.md](SETUP-GUIDE.md) for authentication, Neon, and PowerSync
+configuration.
 
-## Notas técnicas (no borrar)
+## Validate and package
 
-- `patches/next+16.2.10.patch`: styled-jsx debe resolver dentro de asar/standalone.
-  Regenerar al subir Next (editar `node_modules/next/dist/server/require-hook.js`,
-  luego: `npm i --package-lock-only --ignore-scripts && npx patch-package next && rm package-lock.json`).
-- `src-electron/index.ts` setea `__NEXT_DEV_SERVER=1` en dev: Next 16.2+ renderiza
-  con runtime prod (lee required-server-files.json) si el dev server corre
-  in-process sin ese flag. Candidato a mover al bridge (`next-electron-rsc`).
-- `src-electron/powersync-worker.ts`: redirige la extensión SQLite de PowerSync
-  a `app.asar.unpacked` (dlopen no lee dentro del asar).
-- `better-sqlite3` se recompila para el ABI de Electron:
-  `npx electron-rebuild -f -w better-sqlite3` (correr tras cambiar versión de
-  Electron; requiere override `node-abi` actualizado en package.json).
-- `bindings`/`file-uri-to-path` están en `dependencies` a propósito: el colector
-  de electron-builder no ve deps transitivas con bun y las dejaba fuera del asar.
-# electron-next
-# electron-next
+```bash
+bun run check
+bun run dist:mac       # macOS DMG
+bun run dist:win       # Windows NSIS installer
+bun run dist:linux     # Linux AppImage
+```
+
+Build each platform on that platform when native modules or code signing are
+involved. Outputs are written to `dist/`.
+
+The verified Apple Silicon build contains a 1.9 MB app archive, 12 MB of
+unpacked native dependencies, and a 36 MB traced Next.js runtime. The resulting
+DMG is about 108 MB; most of the remaining size is the Electron runtime.
+
+## Architecture
+
+```text
+renderer (sandboxed)
+    │ narrow, typed preload IPC
+Electron main process ── in-process Next.js request handler
+    │
+local SQLite / PowerSync queue
+    │ optional synchronization
+PowerSync service ── backend upload API ── Postgres
+```
+
+- Production Next.js requests are handled inside Electron without a listening
+  TCP port.
+- The renderer has `sandbox: true`, context isolation, and no Node integration.
+- Navigation, popups, permissions, external URLs, IPC senders, and IPC
+  arguments are restricted.
+- Session tokens use Electron `safeStorage`; no plaintext token is persisted
+  when OS encryption is unavailable.
+- Upload operations are validated, allowlisted, capped, parameterized, and
+  committed as a database transaction.
+- `electron-builder` packages only explicitly required runtime modules and
+  Next.js standalone output.
+
+## Initialize after cloning
+
+```bash
+bun run init -- my-desktop-app
+```
+
+Then replace the generated `com.example.*` app ID, product artwork, signing
+identity, and production service URLs before release. Tagging `v*` starts the
+GitHub Actions release matrix and creates a draft release with installers.
+
+## More commands
+
+See [COMMANDS.md](COMMANDS.md). Security issues should be reported as described
+in [SECURITY.md](SECURITY.md).

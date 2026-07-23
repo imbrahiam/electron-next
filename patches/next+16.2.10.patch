@@ -1,0 +1,36 @@
+diff --git a/node_modules/next/dist/server/require-hook.js b/node_modules/next/dist/server/require-hook.js
+index 5e0fee2..68525a4 100644
+--- a/node_modules/next/dist/server/require-hook.js
++++ b/node_modules/next/dist/server/require-hook.js
+@@ -36,11 +36,19 @@ mod._resolveFilename;
+ let resolve = process.env.NEXT_MINIMAL ? __non_webpack_require__.resolve : require.resolve;
+ const hookPropertyMap = new Map();
+ const defaultOverrides = {};
++// Fallback for packaged app (Electron asar) where resolve('styled-jsx/package.json') can fail
++const styledJsxDir = (function() {
++    try {
++        return path.dirname(resolve('styled-jsx/package.json'));
++    } catch (_) {
++        return path.join(__dirname, '..', '..', '..', 'styled-jsx');
++    }
++})();
+ try {
+     Object.assign(defaultOverrides, {
+-        'styled-jsx': path.dirname(resolve('styled-jsx/package.json')),
+-        'styled-jsx/style': resolve('styled-jsx/style'),
+-        'styled-jsx/style.js': resolve('styled-jsx/style')
++        'styled-jsx': styledJsxDir,
++        'styled-jsx/style': path.join(styledJsxDir, 'style.js'),
++        'styled-jsx/style.js': path.join(styledJsxDir, 'style.js')
+     });
+ } catch (_) {}
+ const toResolveMap = (map)=>{
+@@ -49,7 +57,7 @@ const toResolveMap = (map)=>{
+         try {
+             resolveMap.push([
+                 key,
+-                resolve(value)
++                (typeof value === 'string' && path.isAbsolute(value)) ? value : resolve(value)
+             ]);
+         } catch  {}
+     }

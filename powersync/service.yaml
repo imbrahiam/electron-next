@@ -1,0 +1,27 @@
+# PowerSync self-hosted config (local dev). Cloud swap: use PowerSync Cloud
+# dashboard instead of this file; sync-rules.yaml stays the shared source.
+replication:
+  connections:
+    - type: postgresql
+      uri: postgresql://postgres:postgres@postgres:5432/gym
+      sslmode: disable
+
+storage:
+  type: postgresql
+  uri: postgresql://postgres:postgres@postgres:5432/powersync_storage
+  sslmode: disable
+
+port: 8080
+
+sync_rules:
+  path: /config/sync-rules.yaml
+
+client_auth:
+  # Better Auth (backend) publishes its signing keys here
+  jwks_uri: http://host.docker.internal:3001/api/auth/jwks
+  audience: ["powersync"]
+
+system:
+  logging:
+    level: info
+    format: text

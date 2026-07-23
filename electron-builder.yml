@@ -1,0 +1,83 @@
+# Aligned with https://github.com/kirill-konshin/next-electron-rsc (demo).
+# asar: true required here (asar: false causes ensureSymlink on mac with electron-builder 26).
+# .next/standalone via extraResources so it lives in Contents/Resources next to app.asar.
+appId: org.example.nextelectronapp
+productName: Next Electron App
+
+directories:
+  output: dist
+  buildResources: assets
+
+asar: true
+compression: maximum
+electronLanguages:
+  - en
+  - es
+  - es-419
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+# Only main-process deps; Next runs from Resources/.next/standalone
+# The negation is required: electron-builder auto-collects node_modules and with bun
+# it cannot prune devDependencies, so without it the asar ships electron + next (~500MB).
+files:
+  - build
+  - package.json
+  - "!node_modules/**/*"
+  - "node_modules/@imbrahiam/next-electron-rsc/**/*"
+  - "node_modules/cookie/**/*"
+  - "node_modules/resolve/**/*"
+  - "node_modules/set-cookie-parser/**/*"
+  # transitive deps of resolve (required by the bridge at runtime)
+  - "node_modules/is-core-module/**/*"
+  - "node_modules/path-parse/**/*"
+  - "node_modules/supports-preserve-symlinks-flag/**/*"
+  - "node_modules/hasown/**/*"
+  - "node_modules/function-bind/**/*"
+  # PowerSync local DB (main process) + its runtime deps
+  - "node_modules/@powersync/**/*"
+  - "node_modules/comlink/**/*"
+  - "node_modules/undici/**/*"
+  - "node_modules/better-sqlite3/**/*"
+  - "node_modules/bindings/**/*"
+  - "node_modules/file-uri-to-path/**/*"
+  - "!node_modules/better-sqlite3/deps/**/*"
+  - "!node_modules/better-sqlite3/src/**/*"
+  - "!node_modules/better-sqlite3/test/**/*"
+  - "!node_modules/better-sqlite3/benchmark/**/*"
+  - "!node_modules/better-sqlite3/build/Release/obj/**/*"
+
+# Native SQLite binary + worker must load from real files, not from inside asar
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/@powersync/**"
+
+# .next/standalone (incl. node_modules) copied in afterPack; extraResources would exclude node_modules
+afterPack: ./scripts/afterPack.cjs
+
+win:
+  icon: assets/icon.ico
+  forceCodeSigning: false
+  target:
+    - target: nsis
+      arch: [x64]
+
+# macOS ARM64 (Apple Silicon) - build on your Mac
+mac:
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch: [arm64]
+
+# Linux AppImage (built via GitHub Actions)
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+
+# NSIS: genera blockmap → updates diferenciales cuando vuelva el updater (msi no puede)
+nsis:
+  oneClick: false
+  perMachine: false
+  createDesktopShortcut: true

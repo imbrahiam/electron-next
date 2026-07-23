@@ -1,0 +1,6 @@
+# Reference copy — source of truth is the PowerSync dashboard (sync rules).
+# ponytail: global bucket; per-branch buckets on branch_id when multi-branch lands
+bucket_definitions:
+  global:
+    data:
+      - SELECT * FROM members
